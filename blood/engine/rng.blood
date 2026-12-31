@@ -1,0 +1,25 @@
+namespace engine
+
+pub struct SeededRng {
+    seed: u64
+    inner: std.rand.Rng
+}
+
+pub fn SeededRng.new(seed: u64) -> SeededRng {
+    SeededRng {
+        seed,
+        inner: std.rand.seeded(seed),
+    }
+}
+
+pub fn SeededRng.next_u64(mut r: SeededRng) -> u64 {
+    r.inner.next()
+}
+
+pub fn SeededRng.range_f32(mut r: SeededRng, lo: f32, hi: f32) -> f32 {
+    r.inner.range_f32(lo, hi)
+}
+
+pub fn SeededRng.range_i32(mut r: SeededRng, lo: i32, hi: i32) -> i32 {
+    r.inner.range_i32(lo, hi)
+}

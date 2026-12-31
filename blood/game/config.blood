@@ -1,0 +1,31 @@
+namespace emberkite
+
+/// Fixed logical world dimensions (identical physics at any screen size or refresh rate).
+pub const WORLD_W: f32 = 480.0
+pub const WORLD_H: f32 = 640.0
+pub const GROUND_Y: f32 = 576.0
+
+/// Bird placement & physics constants (60 Hz fixed step).
+pub const BIRD_X: f32 = 136.0
+pub const BIRD_START_Y: f32 = 286.0
+pub const BIRD_RADIUS: f32 = 15.0
+pub const CEILING_Y: f32 = 18.0
+
+pub const GRAVITY: f32 = 1380.0
+pub const FLAP_IMPULSE: f32 = -435.0
+pub const MAX_FALL_SPEED: f32 = 560.0
+pub const FLAP_ANIM_TICKS: u32 = 14u32
+
+/// Wind-tower obstacle tuning.
+pub const MAX_PIPES: u64 = 6u64
+pub const PIPE_WIDTH: f32 = 66.0
+pub const PIPE_SPACING: f32 = 236.0
+pub const PIPE_FIRST_X: f32 = 560.0
+pub const PIPE_SPEED_BASE: f32 = 168.0
+pub const PIPE_SPEED_MAX: f32 = 224.0
+pub const PIPE_SPEED_PER_SCORE: f32 = 2.0
+pub const PIPE_GAP_BASE: f32 = 162.0
+pub const PIPE_GAP_MIN: f32 = 128.0
+pub const PIPE_GAP_SHRINK_PER_SCORE: f32 = 1.2
+pub const PIPE_MARGIN_TOP: f32 = 84.0
+pub const PIPE_MARGIN_BOTTOM: f32 = 84.0

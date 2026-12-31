@@ -1,0 +1,316 @@
+namespace emberkite
+
+@derive(Copy, std.Eq)
+pub struct Pipe {
+    active: bool
+    x: f32
+    gap_y: f32
+    gap_h: f32
+    scored: bool
+}
+
+pub fn Pipe.empty() -> Pipe {
+    Pipe {
+        active: false,
+        x: 0.0,
+        gap_y: 0.0,
+        gap_h: 0.0,
+        scored: false,
+    }
+}
+
+pub fn Pipe.top_rect(p: Pipe) -> engine.Rect {
+    let top_h = p.gap_y - p.gap_h * 0.5
+    engine.rect(p.x, 0.0, PIPE_WIDTH, if top_h > 0.0 { top_h } else { 0.0 })
+}
+
+pub fn Pipe.bottom_rect(p: Pipe) -> engine.Rect {
+    let bot_y = p.gap_y + p.gap_h * 0.5
+    let bot_h = GROUND_Y - bot_y
+    engine.rect(p.x, bot_y, PIPE_WIDTH, if bot_h > 0.0 { bot_h } else { 0.0 })
+}
+
+pub struct GameWorld {
+    phase: engine.Phase
+    bird: Bird
+    pipes: Vec<Pipe>
+    rng: engine.SeededRng
+    seed: u64
+    score: u32
+    best_score: u32
+    run_tick: u64
+    title_tick: u64
+    scroll_x: f32
+    spawn_dist: f32
+    flash_ticks: u32
+    score_pulse_ticks: u32
+    flap_events: u32
+    replay_log: engine.ReplayLog
+    last_replay: engine.ReplayLog
+    replay_player: engine.ReplayPlayer
+}
+
+pub fn GameWorld.new(seed: u64) -> GameWorld {
+    let pipes = Vec.with_capacity<Pipe>(MAX_PIPES)
+    for _ in 0..MAX_PIPES {
+        pipes.push(Pipe.empty())
+    }
+    GameWorld {
+        phase: .Title,
+        bird: Bird.new(),
+        pipes,
+        rng: engine.SeededRng.new(seed),
+        seed,
+        score: 0u32,
+        best_score: 0u32,
+        run_tick: 0u64,
+        title_tick: 0u64,
+        scroll_x: 0.0,
+        spawn_dist: 0.0,
+        flash_ticks: 0u32,
+        score_pulse_ticks: 0u32,
+        flap_events: 0u32,
+        replay_log: engine.ReplayLog.new(seed),
+        last_replay: engine.ReplayLog.new(seed),
+        replay_player: engine.ReplayPlayer.inactive(),
+    }
+}
+
+priv fn set_pipe(mut pipes: Vec<Pipe>, i: u64, p: Pipe) {
+    let _ = Vec.replace(mut pipes, i, p) ?? Pipe.empty()
+}
+
+priv fn clear_pipes(mut pipes: Vec<Pipe>) {
+    for i in 0..pipes.len() {
+        set_pipe(mut pipes, i, Pipe.empty())
+    }
+}
+
+pub fn current_pipe_speed(score: u32) -> f32 {
+    let s = PIPE_SPEED_BASE + score.to_f32() * PIPE_SPEED_PER_SCORE
+    if s > PIPE_SPEED_MAX { PIPE_SPEED_MAX } else { s }
+}
+
+pub fn current_pipe_gap(score: u32) -> f32 {
+    let g = PIPE_GAP_BASE - score.to_f32() * PIPE_GAP_SHRINK_PER_SCORE
+    if g < PIPE_GAP_MIN { PIPE_GAP_MIN } else { g }
+}
+
+priv fn spawn_pipe(mut w: GameWorld, x_pos: f32) {
+    let gap_h = current_pipe_gap(w.score)
+    let min_center = PIPE_MARGIN_TOP + gap_h * 0.5
+    let max_center = GROUND_Y - PIPE_MARGIN_BOTTOM - gap_h * 0.5
+    let gap_y = w.rng.range_f32(min_center, max_center)
+    let p = Pipe {
+        active: true,
+        x: x_pos,
+        gap_y,
+        gap_h,
+        scored: false,
+    }
+    for i in 0..w.pipes.len() {
+        if !w.pipes[i].active {
+            set_pipe(mut w.pipes, i, p)
+            return
+        }
+    }
+}
+
+priv fn reset_run_core(mut w: GameWorld, seed: u64) {
+    w.seed = seed
+    w.rng = engine.SeededRng.new(seed)
+    w.bird = Bird.new()
+    clear_pipes(mut w.pipes)
+    w.score = 0u32
+    w.run_tick = 0u64
+    w.scroll_x = 0.0
+    w.spawn_dist = 0.0
+    w.flash_ticks = 0u32
+    w.score_pulse_ticks = 0u32
+    w.flap_events = 0u32
+    w.phase = .Playing
+    spawn_pipe(mut w, PIPE_FIRST_X)
+}
+
+/// Starts or instantly restarts a live run with `seed`.
+pub fn GameWorld.start_run(mut w: GameWorld, seed: u64, flap_now: bool) {
+    w.replay_player.stop()
+    w.replay_log.reset(seed)
+    reset_run_core(mut w, seed)
+    if flap_now {
+        w.replay_log.record_flap(0u64)
+        w.bird.flap()
+        w.flap_events += 1u32
+    }
+}
+
+/// Replays the last recorded run from tick 0 using its exact seed and recorded flap ticks.
+pub fn GameWorld.start_last_replay(mut w: GameWorld) -> bool {
+    if w.last_replay.total_ticks == 0u64 {
+        return false
+    }
+    let player = engine.ReplayPlayer.from_log(w.last_replay)
+    let seed = player.seed
+    w.replay_player = player
+    reset_run_core(mut w, seed)
+    // Consume any tick-0 flap recorded on opening start.
+    if w.replay_player.consume_flap(0u64) {
+        w.bird.flap()
+        w.flap_events += 1u32
+    }
+    true
+}
+
+/// Loads an arbitrary replay (seed + flap ticks) and begins deterministic playback.
+pub fn GameWorld.start_custom_replay(mut w: GameWorld, seed: u64, total_ticks: u64, move ticks: Vec<u64>) {
+    w.last_replay = engine.ReplayLog {
+        seed,
+        total_ticks,
+        flap_ticks: ticks,
+    }
+    let player = engine.ReplayPlayer.from_log(w.last_replay)
+    w.replay_player = player
+    reset_run_core(mut w, seed)
+    if w.replay_player.consume_flap(0u64) {
+        w.bird.flap()
+        w.flap_events += 1u32
+    }
+}
+
+priv fn finalize_game_over(mut w: GameWorld) {
+    w.phase = .GameOver
+    w.flash_ticks = 16u32
+    if !w.replay_player.active {
+        if w.score > w.best_score {
+            w.best_score = w.score
+        }
+        w.replay_log.finish(w.run_tick)
+        w.last_replay = engine.ReplayLog {
+            seed: w.replay_log.seed,
+            total_ticks: w.replay_log.total_ticks,
+            flap_ticks: w.replay_log.clone_ticks(),
+        }
+    }
+}
+
+/// Advances the game simulation by exactly one fixed 60 Hz step.
+pub fn GameWorld.step(mut w: GameWorld, flap_pressed: bool) {
+    if w.flash_ticks > 0u32 {
+        w.flash_ticks -= 1u32
+    }
+    if w.score_pulse_ticks > 0u32 {
+        w.score_pulse_ticks -= 1u32
+    }
+
+    match w.phase {
+        .Title => {
+            w.title_tick += 1u64
+            w.scroll_x += 48.0 * engine.FIXED_DT
+            w.bird.hover(w.title_tick)
+            if flap_pressed {
+                w.start_run(w.seed, true)
+            }
+        }
+        .Playing => {
+            w.run_tick += 1u64
+            let effective_flap = if w.replay_player.active {
+                w.replay_player.consume_flap(w.run_tick)
+            } else {
+                if flap_pressed {
+                    w.replay_log.record_flap(w.run_tick)
+                }
+                flap_pressed
+            }
+
+            if effective_flap {
+                w.bird.flap()
+                w.flap_events += 1u32
+            }
+
+            let hit_ground = w.bird.step_physics()
+            let speed = current_pipe_speed(w.score)
+            let dx = speed * engine.FIXED_DT
+            w.scroll_x += dx
+            w.spawn_dist += dx
+
+            if w.spawn_dist >= PIPE_SPACING {
+                w.spawn_dist -= PIPE_SPACING
+                // Spawn just past the rightmost active pipe or at WORLD_W + 40.
+                let rightmost: f32 = WORLD_W + 40.0
+                for i in 0..w.pipes.len() {
+                    if w.pipes[i].active && w.pipes[i].x + PIPE_SPACING > rightmost {
+                        rightmost = w.pipes[i].x + PIPE_SPACING
+                    }
+                }
+                spawn_pipe(mut w, rightmost)
+            }
+
+            let hit_pipe = false
+            for i in 0..w.pipes.len() {
+                if w.pipes[i].active {
+                    let p = w.pipes[i]
+                    let nx = p.x - dx
+                    let nscored = p.scored
+                    if !nscored && nx + PIPE_WIDTH * 0.5 < w.bird.x {
+                        nscored = true
+                        w.score += 1u32
+                        w.score_pulse_ticks = 14u32
+                    }
+                    let nactive = nx + PIPE_WIDTH > -16.0
+                    let updated = Pipe {
+                        active: nactive,
+                        x: nx,
+                        gap_y: p.gap_y,
+                        gap_h: p.gap_h,
+                        scored: nscored,
+                    }
+                    set_pipe(mut w.pipes, i, updated)
+
+                    if nactive {
+                        let top_r = updated.top_rect()
+                        let bot_r = updated.bottom_rect()
+                        if engine.circle_intersects_rect(w.bird.x, w.bird.y, BIRD_RADIUS, top_r)
+                            || engine.circle_intersects_rect(w.bird.x, w.bird.y, BIRD_RADIUS, bot_r)
+                        {
+                            hit_pipe = true
+                        }
+                    }
+                }
+            }
+
+            if hit_ground || hit_pipe {
+                finalize_game_over(mut w)
+            }
+        }
+        .GameOver => {
+            // Keep bird resting cleanly; wait for explicit start_run or start_last_replay.
+        }
+    }
+}
+
+/// Deterministic FNV-1a 64-bit state checksum for verifying bit-for-bit replay parity.
+@overflow(wrap)
+priv fn fnv_mix(h: u64, v: u64) -> u64 {
+    (h ^ v) * 0x100000001b3u64
+}
+
+@overflow(wrap)
+pub fn GameWorld.state_hash(w: GameWorld) -> u64 {
+    let h: u64 = 0xcbf29ce484222325u64
+    h = fnv_mix(h, w.phase.to_u32().to_u64())
+    h = fnv_mix(h, w.run_tick)
+    h = fnv_mix(h, w.score.to_u64())
+    h = fnv_mix(h, w.bird.y.to_bits().to_u64())
+    h = fnv_mix(h, w.bird.vy.to_bits().to_u64())
+    h = fnv_mix(h, w.bird.pitch.to_bits().to_u64())
+    for i in 0..w.pipes.len() {
+        let p = w.pipes[i]
+        if p.active {
+            h = fnv_mix(h, p.x.to_bits().to_u64())
+            h = fnv_mix(h, p.gap_y.to_bits().to_u64())
+            h = fnv_mix(h, p.gap_h.to_bits().to_u64())
+            h = fnv_mix(h, if p.scored { 1u64 } else { 0u64 })
+        }
+    }
+    h
+}

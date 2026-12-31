@@ -1,0 +1,118 @@
+namespace emberkite
+
+test "title hovers and starts cleanly on flap" {
+    let w = GameWorld.new(42u64)
+    assert w.phase == .Title
+    w.step(false)
+    assert w.phase == .Title
+    assert w.title_tick == 1u64
+    w.step(true)
+    assert w.phase == .Playing
+    assert w.flap_events == 1u32
+}
+
+test "pipes spawn, scroll, and score once when bird passes" {
+    let w = GameWorld.new(2026u64)
+    w.start_run(2026u64, true)
+    assert w.pipes[0].active
+    let initial_x = w.pipes[0].x
+    // Pilot the bird smoothly through the first pipe's gap center.
+    let scored = false
+    for _ in 0..320u64 {
+        if w.phase != .Playing {
+            break
+        }
+        // Find the next unscored active pipe to steer toward its gap center.
+        let target_y: f32 = BIRD_START_Y
+        let best_x: f32 = 9999.0
+        for i in 0..w.pipes.len() {
+            if w.pipes[i].active && !w.pipes[i].scored && w.pipes[i].x < best_x {
+                best_x = w.pipes[i].x
+                target_y = w.pipes[i].gap_y
+            }
+        }
+        let need_flap = w.bird.y > target_y + 16.0 && w.bird.vy > -40.0
+        w.step(need_flap)
+        if w.score >= 1u32 {
+            scored = true
+            break
+        }
+    }
+    assert scored
+    assert w.pipes[0].x < initial_x
+    assert w.score >= 1u32
+}
+
+test "pipe collision triggers game over" {
+    let w = GameWorld.new(99u64)
+    w.start_run(99u64, false)
+    // Force a pipe directly onto the bird's position with its gap far below.
+    let p = Pipe {
+        active: true,
+        x: BIRD_X - 10.0,
+        gap_y: 480.0,
+        gap_h: 120.0,
+        scored: false,
+    }
+    let _ = Vec.replace(mut w.pipes, 0u64, p)?
+    w.step(false)
+    assert w.phase == .GameOver
+}
+
+test "instant restart resets score and pipes cleanly" {
+    let w = GameWorld.new(100u64)
+    w.start_run(100u64, true)
+    for _ in 0..120u64 {
+        if w.phase == .GameOver {
+            break
+        }
+        w.step(false)
+    }
+    assert w.phase == .GameOver
+    w.start_run(101u64, true)
+    assert w.phase == .Playing
+    assert w.score == 0u32
+    assert w.run_tick == 0u64
+    assert w.seed == 101u64
+}
+
+test "recorded run replays bit-for-bit identically every tick" {
+    let w = GameWorld.new(7331u64)
+    w.start_run(7331u64, true)
+
+    let live_hashes = Vec.with_capacity<u64>(400u64)
+    live_hashes.push(w.state_hash())
+
+    // Pilot a realistic run until collision, recording per-tick state hashes.
+    for tick in 1..450u64 {
+        if w.phase != .Playing {
+            break
+        }
+        let flap = (tick % 26u64 == 0u64) && tick < 200u64
+        w.step(flap)
+        live_hashes.push(w.state_hash())
+    }
+    assert w.phase == .GameOver
+    let final_score = w.score
+    let final_tick = w.run_tick
+    let final_hash = w.state_hash()
+    assert final_tick > 40u64
+    assert w.last_replay.seed == 7331u64
+    assert w.last_replay.total_ticks == final_tick
+
+    // Now replay from the recorded seed + input log and verify EVERY tick matches!
+    let started = w.start_last_replay()
+    assert started
+    assert w.replay_player.active
+    assert w.state_hash() == live_hashes[0u64]
+
+    for i in 1..live_hashes.len() {
+        // Pass `true` as live input to verify replay ignores live presses!
+        w.step(true)
+        assert w.state_hash() == live_hashes[i]
+    }
+    assert w.phase == .GameOver
+    assert w.score == final_score
+    assert w.run_tick == final_tick
+    assert w.state_hash() == final_hash
+}

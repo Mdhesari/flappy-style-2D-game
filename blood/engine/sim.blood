@@ -1,0 +1,20 @@
+namespace engine
+
+/// Fixed simulation step rate shared across engine consumers.
+pub const TICK_HZ: u32 = 60u32
+pub const FIXED_DT: f32 = 1.0 / 60.0
+
+@derive(Copy, std.Eq)
+pub enum Phase {
+    Title,
+    Playing,
+    GameOver,
+}
+
+pub fn Phase.to_u32(p: Phase) -> u32 {
+    match p {
+        .Title => 0u32,
+        .Playing => 1u32,
+        .GameOver => 2u32,
+    }
+}

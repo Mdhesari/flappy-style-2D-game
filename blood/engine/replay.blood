@@ -1,0 +1,99 @@
+namespace engine
+
+/// Records a run's initial seed and the exact 60 Hz ticks on which inputs fired.
+pub struct ReplayLog {
+    seed: u64
+    total_ticks: u64
+    flap_ticks: Vec<u64>
+}
+
+pub fn ReplayLog.new(seed: u64) -> ReplayLog {
+    ReplayLog {
+        seed,
+        total_ticks: 0u64,
+        flap_ticks: Vec.with_capacity<u64>(64u64),
+    }
+}
+
+pub fn ReplayLog.reset(mut log: ReplayLog, seed: u64) {
+    log.seed = seed
+    log.total_ticks = 0u64
+    log.flap_ticks.clear()
+}
+
+pub fn ReplayLog.record_flap(mut log: ReplayLog, tick: u64) {
+    log.flap_ticks.push(tick)
+}
+
+pub fn ReplayLog.finish(mut log: ReplayLog, total_ticks: u64) {
+    log.total_ticks = total_ticks
+}
+
+pub fn ReplayLog.clone_ticks(log: ReplayLog) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(log.flap_ticks.len())
+    for i in 0..log.flap_ticks.len() {
+        out.push(log.flap_ticks[i])
+    }
+    out
+}
+
+/// Plays back a recorded input timeline one 60 Hz tick at a time.
+pub struct ReplayPlayer {
+    active: bool
+    seed: u64
+    total_ticks: u64
+    cursor: u64
+    flap_ticks: Vec<u64>
+}
+
+pub fn ReplayPlayer.inactive() -> ReplayPlayer {
+    ReplayPlayer {
+        active: false,
+        seed: 0u64,
+        total_ticks: 0u64,
+        cursor: 0u64,
+        flap_ticks: Vec.new<u64>(),
+    }
+}
+
+pub fn ReplayPlayer.from_log(log: ReplayLog) -> ReplayPlayer {
+    ReplayPlayer {
+        active: true,
+        seed: log.seed,
+        total_ticks: log.total_ticks,
+        cursor: 0u64,
+        flap_ticks: log.clone_ticks(),
+    }
+}
+
+pub fn ReplayPlayer.from_parts(seed: u64, total_ticks: u64, move flap_ticks: Vec<u64>) -> ReplayPlayer {
+    ReplayPlayer {
+        active: true,
+        seed,
+        total_ticks,
+        cursor: 0u64,
+        flap_ticks,
+    }
+}
+
+pub fn ReplayPlayer.stop(mut p: ReplayPlayer) {
+    p.active = false
+    p.cursor = 0u64
+    p.flap_ticks.clear()
+}
+
+/// Returns true if a recorded flap occurs on `tick`, advancing the cursor.
+pub fn ReplayPlayer.consume_flap(mut p: ReplayPlayer, tick: u64) -> bool {
+    if !p.active {
+        return false
+    }
+    while p.cursor < p.flap_ticks.len() && p.flap_ticks[p.cursor] < tick {
+        p.cursor += 1u64
+    }
+    if p.cursor < p.flap_ticks.len() && p.flap_ticks[p.cursor] == tick {
+        p.cursor += 1u64
+        true
+    } else {
+        false
+    }
+}

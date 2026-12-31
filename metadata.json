@@ -1,0 +1,6 @@
+{
+  "name": "Emberkite",
+  "description": "An original twilight origami glider arcade game powered by a deterministic 60 Hz Blood WebAssembly engine and Canvas 2D renderer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

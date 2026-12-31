@@ -1,0 +1,53 @@
+namespace engine
+
+test "clamp and lerp" {
+    assert clamp_f32(-5.0, 0.0, 10.0) == 0.0
+    assert clamp_f32(15.0, 0.0, 10.0) == 10.0
+    assert clamp_f32(4.5, 0.0, 10.0) == 4.5
+    assert lerp_f32(10.0, 20.0, 0.25) == 12.5
+}
+
+test "aabb and circle-rect collision" {
+    let a = rect(10.0, 10.0, 20.0, 20.0)
+    let b = rect(25.0, 25.0, 10.0, 10.0)
+    let c = rect(40.0, 10.0, 10.0, 10.0)
+    assert rect_intersects(a, b)
+    assert !rect_intersects(a, c)
+
+    assert circle_intersects_rect(5.0, 15.0, 6.0, a)
+    assert !circle_intersects_rect(3.0, 15.0, 6.0, a)
+    assert circle_intersects_rect(20.0, 20.0, 2.0, a)
+}
+
+test "seeded rng determinism" {
+    let r1 = SeededRng.new(12345u64)
+    let r2 = SeededRng.new(12345u64)
+    let r3 = SeededRng.new(54321u64)
+    for _ in 0..16u64 {
+        let v1 = r1.next_u64()
+        let v2 = r2.next_u64()
+        assert v1 == v2
+    }
+    assert r1.next_u64() != r3.next_u64()
+}
+
+test "replay log and player fire on exact ticks" {
+    let log = ReplayLog.new(777u64)
+    log.record_flap(0u64)
+    log.record_flap(12u64)
+    log.record_flap(25u64)
+    log.finish(40u64)
+
+    let player = ReplayPlayer.from_log(log)
+    let hits: u64 = 0u64
+    for t in 0..40u64 {
+        let fired = player.consume_flap(t)
+        if t == 0u64 || t == 12u64 || t == 25u64 {
+            assert fired
+            hits += 1u64
+        } else {
+            assert !fired
+        }
+    }
+    assert hits == 3u64
+}

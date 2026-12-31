@@ -1,0 +1,11 @@
+Package {
+    name: "emberkite"
+    src: "."
+    entry: "emberkite.wasm_root"
+    deps: [
+        Dep { name: "engine", caps: [] }
+    ]
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["ek_*"] }
+}

@@ -1,0 +1,49 @@
+namespace engine
+
+@derive(Copy, std.Eq)
+pub struct Vec2 {
+    x: f32
+    y: f32
+}
+
+@derive(Copy, std.Eq)
+pub struct Rect {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+pub fn vec2(x: f32, y: f32) -> Vec2 {
+    Vec2 { x, y }
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+pub fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+pub fn rect_intersects(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+pub fn circle_intersects_rect(cx: f32, cy: f32, r: f32, box_r: Rect) -> bool {
+    let closest_x = clamp_f32(cx, box_r.x, box_r.x + box_r.w)
+    let closest_y = clamp_f32(cy, box_r.y, box_r.y + box_r.h)
+    let dx = cx - closest_x
+    let dy = cy - closest_y
+    dx * dx + dy * dy <= r * r
+}

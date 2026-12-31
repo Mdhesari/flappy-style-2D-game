@@ -1,0 +1,195 @@
+namespace emberkite
+
+/// Compact, documented WASM C-ABI boundary for Emberkite.
+///
+/// Snapshot layout (`ek_snapshot`, 40 floats total):
+///   [0]  phase (0=Title, 1=Playing, 2=GameOver)
+///   [1]  is_replay (0=live, 1=replay playback)
+///   [2]  score
+///   [3]  best_score
+///   [4]  run_tick
+///   [5]  scroll_x
+///   [6]  bird_x
+///   [7]  bird_y
+///   [8]  bird_vy
+///   [9]  bird_pitch (radians)
+///   [10] bird_flap_timer (0..14)
+///   [11] flap_events (monotonic flap counter for audio/particles)
+///   [12] flash_ticks (impact flash countdown)
+///   [13] score_pulse_ticks (score pop countdown)
+///   [14] pipe_count (active pipes written starting at index 16)
+///   [15] replay_total_ticks (total ticks in replay, or 0)
+///   [16 + i*4 + 0] pipe[i].x
+///   [16 + i*4 + 1] pipe[i].gap_y
+///   [16 + i*4 + 2] pipe[i].gap_h
+///   [16 + i*4 + 3] pipe[i].scored (0 or 1)
+pub const SNAPSHOT_HEADER_LEN: u64 = 16u64
+pub const SNAPSHOT_TOTAL_LEN: u64 = 40u64
+
+@export("ek_create")
+pub fn ek_create(seed: u64) -> u64 {
+    match std.hot.try_box_new(GameWorld.new(seed)) {
+        .Ok(h) => h,
+        .Err(_) => 0u64,
+    }
+}
+
+@export("ek_destroy")
+pub fn ek_destroy(handle: u64) -> u32 {
+    if std.hot.try_box_drop<GameWorld>(handle) { 1u32 } else { 0u32 }
+}
+
+@export("ek_start_run")
+pub fn ek_start_run(handle: u64, seed: u64, flap_now: u32) -> u32 {
+    let do_flap = flap_now != 0u32
+    match std.hot.try_with_box_mut<GameWorld, u32>(handle, { mut w =>
+        w.start_run(seed, do_flap)
+        w.phase.to_u32()
+    }) {
+        .Some(p) => p,
+        .None => 0u32,
+    }
+}
+
+@export("ek_start_replay")
+pub fn ek_start_replay(handle: u64) -> u32 {
+    match std.hot.try_with_box_mut<GameWorld, u32>(handle, { mut w =>
+        if w.start_last_replay() { 1u32 } else { 0u32 }
+    }) {
+        .Some(ok) => ok,
+        .None => 0u32,
+    }
+}
+
+@export("ek_load_replay")
+pub fn ek_load_replay(handle: u64, seed: u64, total_ticks: u64, ticks: [u32]) -> u32 {
+    let vec = Vec.with_capacity<u64>(ticks.len)
+    for i in 0..ticks.len {
+        vec.push(ticks[i].to_u64())
+    }
+    match std.hot.try_with_box_mut<GameWorld, u32>(handle, { mut w =>
+        w.start_custom_replay(seed, total_ticks, move vec)
+        1u32
+    }) {
+        .Some(ok) => ok,
+        .None => 0u32,
+    }
+}
+
+@export("ek_step")
+pub fn ek_step(handle: u64, flap_pressed: u32) -> u32 {
+    let do_flap = flap_pressed != 0u32
+    match std.hot.try_with_box_mut<GameWorld, u32>(handle, { mut w =>
+        w.step(do_flap)
+        w.phase.to_u32()
+    }) {
+        .Some(p) => p,
+        .None => 0u32,
+    }
+}
+
+@export("ek_snapshot")
+pub fn ek_snapshot(handle: u64, mut out: [f32]) -> u32 {
+    if out.len < SNAPSHOT_TOTAL_LEN {
+        return 0u32
+    }
+    match std.hot.try_with_box<GameWorld, u32>(handle, { w =>
+        out[0] = w.phase.to_u32().to_f32()
+        out[1] = if w.replay_player.active { 1.0 } else { 0.0 }
+        out[2] = w.score.to_f32()
+        out[3] = w.best_score.to_f32()
+        out[4] = w.run_tick.to_f32()
+        out[5] = w.scroll_x
+        out[6] = w.bird.x
+        out[7] = w.bird.y
+        out[8] = w.bird.vy
+        out[9] = w.bird.pitch
+        out[10] = w.bird.flap_timer.to_f32()
+        out[11] = w.flap_events.to_f32()
+        out[12] = w.flash_ticks.to_f32()
+        out[13] = w.score_pulse_ticks.to_f32()
+        out[15] = if w.replay_player.active { w.replay_player.total_ticks.to_f32() } else { 0.0 }
+
+        let count: u64 = 0u64
+        for i in 0..w.pipes.len() {
+            if w.pipes[i].active && count < MAX_PIPES {
+                let base = SNAPSHOT_HEADER_LEN + count * 4u64
+                out[base] = w.pipes[i].x
+                out[base + 1u64] = w.pipes[i].gap_y
+                out[base + 2u64] = w.pipes[i].gap_h
+                out[base + 3u64] = if w.pipes[i].scored { 1.0 } else { 0.0 }
+                count += 1u64
+            }
+        }
+        out[14] = count.to_f32()
+        (SNAPSHOT_HEADER_LEN + count * 4u64).to_u32()
+    }) {
+        .Some(n) => n,
+        .None => 0u32,
+    }
+}
+
+@export("ek_replay_meta")
+pub fn ek_replay_meta(handle: u64, mut out: [u64]) -> u32 {
+    if out.len < 3u64 {
+        return 0u32
+    }
+    match std.hot.try_with_box<GameWorld, u32>(handle, { w =>
+        out[0] = w.last_replay.seed
+        out[1] = w.last_replay.total_ticks
+        out[2] = w.last_replay.flap_ticks.len()
+        3u32
+    }) {
+        .Some(n) => n,
+        .None => 0u32,
+    }
+}
+
+@export("ek_replay_ticks")
+pub fn ek_replay_ticks(handle: u64, mut out: [u32]) -> u32 {
+    match std.hot.try_with_box<GameWorld, u32>(handle, { w =>
+        let total = w.last_replay.flap_ticks.len()
+        let limit = if total < out.len { total } else { out.len }
+        for i in 0..limit {
+            out[i] = w.last_replay.flap_ticks[i].to_u32()
+        }
+        limit.to_u32()
+    }) {
+        .Some(n) => n,
+        .None => 0u32,
+    }
+}
+
+@export("ek_state_hash")
+pub fn ek_state_hash(handle: u64) -> u64 {
+    match std.hot.try_with_box<GameWorld, u64>(handle, { w => w.state_hash() }) {
+        .Some(h) => h,
+        .None => 0u64,
+    }
+}
+
+/// Keep-alive root anchor for the WASM cdylib export set.
+@export("ek_root")
+pub fn wasm_root(flag: u32) -> u32 {
+    if flag == 0x454b_3035u32 {
+        let h = ek_create(1u64)
+        let _ = ek_start_run(h, 1u64, 1u32)
+        let _ = ek_step(h, 0u32)
+        let snap: [f32; 40] = [
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ]
+        let _ = ek_snapshot(h, mut snap)
+        let meta: [u64; 3] = [0u64, 0u64, 0u64]
+        let _ = ek_replay_meta(h, mut meta)
+        let ticks: [u32; 4] = [0u32, 0u32, 0u32, 0u32]
+        let _ = ek_replay_ticks(h, mut ticks)
+        let _ = ek_start_replay(h)
+        let _ = ek_load_replay(h, 1u64, 10u64, ticks)
+        let _ = ek_state_hash(h)
+        let _ = ek_destroy(h)
+    }
+    0x454b_3035u32
+}

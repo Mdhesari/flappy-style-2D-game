@@ -1,0 +1,96 @@
+namespace emberkite
+
+@derive(Copy, std.Eq)
+pub struct Bird {
+    x: f32
+    y: f32
+    vy: f32
+    pitch: f32
+    flap_timer: u32
+}
+
+pub fn Bird.new() -> Bird {
+    Bird {
+        x: BIRD_X,
+        y: BIRD_START_Y,
+        vy: 0.0,
+        pitch: 0.0,
+        flap_timer: 0u32,
+    }
+}
+
+pub fn Bird.flap(mut b: Bird) {
+    b.vy = FLAP_IMPULSE
+    b.flap_timer = FLAP_ANIM_TICKS
+    b.pitch = -0.48
+}
+
+/// Gentle idle hover while waiting on the title screen.
+pub fn Bird.hover(mut b: Bird, title_tick: u64) {
+    let phase = title_tick.to_f32() * 0.075
+    b.y = BIRD_START_Y + std.f32.sin(phase) * 9.0
+    b.vy = 0.0
+    b.pitch = std.f32.cos(phase) * 0.08
+    let cycle = (title_tick % 32u64).to_u32()
+    b.flap_timer = if cycle < 10u32 { 10u32 - cycle } else { 0u32 }
+}
+
+/// Advances bird physics by one fixed 60 Hz step. Returns true if the bird hit the ground.
+pub fn Bird.step_physics(mut b: Bird) -> bool {
+    b.vy += GRAVITY * engine.FIXED_DT
+    if b.vy > MAX_FALL_SPEED {
+        b.vy = MAX_FALL_SPEED
+    }
+    b.y += b.vy * engine.FIXED_DT
+
+    if b.flap_timer > 0u32 {
+        b.flap_timer -= 1u32
+    }
+
+    // Clamp softly against the upper sky ceiling.
+    if b.y - BIRD_RADIUS < CEILING_Y {
+        b.y = CEILING_Y + BIRD_RADIUS
+        if b.vy < 0.0 {
+            b.vy = 0.0
+        }
+    }
+
+    // Smoothly orient nose toward velocity vector.
+    let target_pitch = engine.clamp_f32(b.vy / 440.0, -0.50, 1.18)
+    let blend = if target_pitch < b.pitch { 0.32 } else { 0.14 }
+    b.pitch = engine.lerp_f32(b.pitch, target_pitch, blend)
+
+    // Ground impact check.
+    if b.y + BIRD_RADIUS >= GROUND_Y {
+        b.y = GROUND_Y - BIRD_RADIUS
+        b.vy = 0.0
+        b.pitch = 1.18
+        true
+    } else {
+        false
+    }
+}
+
+test "bird falls under gravity and hits ground" {
+    let b = Bird.new()
+    let hit = false
+    for _ in 0..120u64 {
+        if b.step_physics() {
+            hit = true
+            break
+        }
+    }
+    assert hit
+    assert b.y == GROUND_Y - BIRD_RADIUS
+}
+
+test "bird flap gives upward impulse and lifts" {
+    let b = Bird.new()
+    let start_y = b.y
+    b.flap()
+    assert b.vy == FLAP_IMPULSE
+    assert b.flap_timer == FLAP_ANIM_TICKS
+    let hit = b.step_physics()
+    assert !hit
+    assert b.y < start_y
+}
